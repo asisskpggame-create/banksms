@@ -23,7 +23,7 @@ object Matcher {
      * Rules:
      * 1. Exact amount equality (`dueMinor == amountMinor`).
      * 2. Deposit can only pay an item created before or at the time the SMS arrived (`d.at >= i.at`).
-     * 3. If `its.size <= ds.size` -> every waiting item is covered (`pairs += ds.zip(its)`).
+     * 3. If `its.size <= ds.size` -> pair chronologically, never a deposit older than its item.
      * 4. If `its.size > ds.size` -> ambiguous (`ambiguous += ds`), nothing approved automatically.
      */
     fun plan(
@@ -40,7 +40,11 @@ object Matcher {
             if (its.isEmpty()) continue
             its = its.sortedBy { it.at }
             if (its.size <= ds.size) {
-                pairs += ds.zip(its)
+                // oldest deposit pays the oldest item that already existed when it arrived
+                var next = 0
+                for (d in ds) {
+                    if (next < its.size && d.at >= its[next].at) pairs += d to its[next++]
+                }
             } else {
                 ambiguous += ds
             }

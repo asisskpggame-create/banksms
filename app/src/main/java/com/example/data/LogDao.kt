@@ -32,7 +32,7 @@ interface LogDao {
     @Query("SELECT COUNT(*) FROM sms_records WHERE status = 'MATCHED'")
     fun observeMatchedCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM sms_records WHERE status IN ('MANUAL', 'AMBIGUOUS', 'UNKNOWN_DEPOSIT', 'FAILED')")
+    @Query("SELECT COUNT(*) FROM sms_records WHERE status IN ('MANUAL', 'AMBIGUOUS', 'FAILED')")
     fun observeActionNeededCount(): Flow<Int>
 
     @Query("SELECT * FROM sms_records WHERE status = 'MATCHED' ORDER BY decidedMs DESC, id DESC LIMIT 1")
@@ -206,8 +206,15 @@ interface LogDao {
     @Query("DELETE FROM pending_invoices WHERE publicId = :publicId")
     suspend fun deleteInvoiceByPublicId(publicId: String)
 
-    @Query("DELETE FROM pending_invoices WHERE status = 'WAITING' AND publicId NOT IN (:activePublicIds)")
+    @Query("DELETE FROM pending_invoices WHERE status = 'WAITING' AND source = 'server' AND publicId NOT IN (:activePublicIds)")
     suspend fun pruneResolvedServerInvoices(activePublicIds: List<String>)
+
+    /** Mirrors the server's full waiting list: drops cancelled/expired server invoices, then upserts. */
+    @Transaction
+    suspend fun syncServerWaitingInvoices(invoices: List<PendingInvoiceEntity>) {
+        pruneResolvedServerInvoices(invoices.map { it.publicId })
+        upsertServerWaitingInvoices(invoices)
+    }
 
     @Query("DELETE FROM pending_invoices")
     suspend fun clearAllInvoices()

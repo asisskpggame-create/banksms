@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.InternetWatchService
 import com.example.R
 import com.example.data.SettingsRepo
 import com.example.data.SmsParser
@@ -139,6 +140,13 @@ object NotificationHelper {
         }
 
         val nowMs = System.currentTimeMillis()
+        // Network errors (no HTTP code): silent while the phone is offline, otherwise at most once an hour.
+        // Stored on disk because WorkManager often restarts the process.
+        val throttle = context.getSharedPreferences("server_error_notify", Context.MODE_PRIVATE)
+        if (!forceImmediate && httpCode == null) {
+            if (!InternetWatchService.checkCurrentlyOnline(context)) return false
+            if (nowMs - throttle.getLong("last_network_ms", 0L) < 3_600_000L) return false
+        }
         val signature = "${httpCode ?: "net"}|$errorTitle|$errorDetail"
         if (!forceImmediate &&
             lastServerErrorSignature == signature &&
@@ -170,6 +178,7 @@ object NotificationHelper {
         if (posted && !forceImmediate) {
             lastServerErrorSignature = signature
             lastServerErrorNotifiedAtMs = nowMs
+            if (httpCode == null) throttle.edit().putLong("last_network_ms", nowMs).apply()
         }
         return posted
     }

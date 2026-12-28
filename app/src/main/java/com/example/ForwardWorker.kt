@@ -359,9 +359,8 @@ class ForwardWorker(
             settingsRepo.recordTokenError(null)
 
             val nowMs = System.currentTimeMillis()
-            if (pendingSuccess.items.isNotEmpty()) {
-                dao.upsertServerWaitingInvoices(
-                    pendingSuccess.items.map { item ->
+            dao.syncServerWaitingInvoices(
+                pendingSuccess.items.map { item ->
                         com.example.data.PendingInvoiceEntity(
                             publicId = item.publicId,
                             kind = item.kind,
@@ -372,8 +371,7 @@ class ForwardWorker(
                             status = "WAITING"
                         )
                     }
-                )
-            }
+            )
 
             // 3. Expire `NEW` and `UNKNOWN_DEPOSIT` deposits older than `match_window_hours` (using server clock)
             val windowMs = TimeUnit.HOURS.toMillis(pendingSuccess.matchWindowHours.toLong().coerceAtLeast(1L))
@@ -381,9 +379,28 @@ class ForwardWorker(
             dao.expireOldNewDeposits(cutoffMs = phoneCutoffMs, nowMs = nowMs)
 
             // Re-read active deposits after expiration
-            val freshDeposits = dao.getActiveDepositsForMatching()
+            // A deposit already bound to an invoice (failed send) is retried against that invoice only
+            val (pinned, freshDeposits) = dao.getActiveDepositsForMatching().partition {
+                it.statusEnum == SmsStatus.RETRY && !it.matchedId.isNullOrBlank() && it.matchedKind != "sms-in"
+            }
+            var pinnedNeedsRetry = false
+            for (rec in pinned) {
+                val step = claimAndSendApproval(
+                    appContext = appContext,
+                    rec = rec,
+                    itemKind = rec.matchedKind ?: "order",
+                    itemPublicId = rec.matchedId ?: continue,
+                    clockOffsetMs = clockOffsetMs,
+                    dao = dao,
+                    settingsRepo = settingsRepo
+                )
+                if (step == ApprovalStepOutcome.RETRY) pinnedNeedsRetry = true
+                if (step == ApprovalStepOutcome.ABORT_401) return@withLock WorkOutcome.FAILURE
+            }
+            val reservedIds = pinned.mapNotNull { it.matchedId }.toSet()
             if (freshDeposits.isEmpty()) {
-                return@withLock WorkOutcome.SUCCESS
+                refreshBatchRetrySchedule(appContext, dao)
+                return@withLock if (pinnedNeedsRetry) WorkOutcome.RETRY else WorkOutcome.SUCCESS
             }
 
             // Combine server items with any local waiting invoices in the database
@@ -398,7 +415,7 @@ class ForwardWorker(
                         early = inv.early
                     )
                 }
-            ).distinctBy { it.publicId }
+            ).distinctBy { it.publicId }.filterNot { it.publicId in reservedIds }
 
             if (combinedItems.isEmpty()) {
                 // No waiting invoices exist on server or local DB -> mark deposits as UNKNOWN_DEPOSIT («واریز ناشناس»)
@@ -484,6 +501,13 @@ class ForwardWorker(
                                 lastError = decision.reasonFa
                             )
                         )
+                        NotificationHelper.notifyManualApprovalNeeded(
+                            context = appContext,
+                            depositId = rec.id,
+                            amountMinor = amt,
+                            matchedLabel = decision.candidateInvoice.publicId,
+                            whyNote = decision.reasonFa
+                        )
                     }
                     is com.example.data.SmartMatchDecision.UnknownDeposit -> {
                         if (rec.statusEnum != SmsStatus.UNKNOWN_DEPOSIT) {
@@ -504,7 +528,7 @@ class ForwardWorker(
             val updatedSettings = settingsRepo.readSettings()
             val maxToman = updatedSettings.effectiveMaxToman
             val limitMinor = if (maxToman > 0L) maxToman * 10L else 0L
-            var shouldRetryAny = false
+            var shouldRetryAny = pinnedNeedsRetry
 
             for ((dep, item) in pairs) {
                 val rec = byId[dep.id] ?: continue
@@ -624,19 +648,29 @@ class ForwardWorker(
                 val nowMs = System.currentTimeMillis()
                 when (res) {
                     is GatewayResult.Success -> {
+                        val approved = res.approved > 0
                         val fallbackPublicId = "SMS-${entry.id}"
                         dao.update(
                             entry.copy(
-                                status = SmsStatus.MATCHED.name,
+                                status = if (approved) SmsStatus.MATCHED.name else SmsStatus.MANUAL.name,
                                 httpCode = res.httpCode,
                                 matchedKind = "sms-in",
-                                matchedId = "${res.status} (approved=${res.approved})",
+                                matchedId = if (approved) "${res.status} (approved=${res.approved})" else null,
                                 decidedMs = nowMs,
-                                lastError = null,
+                                lastError = if (approved) null else "سرور پیامک را گرفت (${res.status}) ولی سفارشی را تأیید نکرد؛ دستی بررسی کنید.",
                                 nextRetryAtMs = null
                             )
                         )
-                        if (entry.amountMinor != null && entry.amountMinor > 0L) {
+                        if (!approved && entry.amountMinor != null) {
+                            NotificationHelper.notifyManualApprovalNeeded(
+                                context = appContext,
+                                depositId = entry.id,
+                                amountMinor = entry.amountMinor,
+                                matchedLabel = "SMS-${entry.id}",
+                                whyNote = "سرور این واریز را تأیید نکرد"
+                            )
+                        }
+                        if (approved && entry.amountMinor != null && entry.amountMinor > 0L) {
                             dao.recordApprovedInvoice(
                                 publicId = fallbackPublicId,
                                 kind = "sms-in",
@@ -659,7 +693,7 @@ class ForwardWorker(
                                 RetryAttemptEventEntity(
                                     smsRecordId = entry.id,
                                     attemptedAtMs = nowMs,
-                                    succeeded = true,
+                                    succeeded = true, // delivery succeeded
                                     httpCode = res.httpCode,
                                     isAutoRetry = isAutoRetry
                                 )
@@ -781,7 +815,8 @@ class ForwardWorker(
                 bank = currentBeforeCall.bank,
                 rawSms = currentBeforeCall.body,
                 smsReceivedMs = serverAlignedReceivedMs,
-                tsMs = serverAlignedNowMs
+                tsMs = serverAlignedNowMs,
+                manual = currentBeforeCall.reason == "manual_approved"
             )
 
             val nowMs = System.currentTimeMillis()
@@ -1041,9 +1076,8 @@ class ForwardWorker(
                             autoMaxToman = pendingResult.autoMaxToman
                         )
                         val batchNow = System.currentTimeMillis()
-                        if (pendingResult.items.isNotEmpty()) {
-                            dao.upsertServerWaitingInvoices(
-                                pendingResult.items.map { item ->
+                        dao.syncServerWaitingInvoices(
+                            pendingResult.items.map { item ->
                                     com.example.data.PendingInvoiceEntity(
                                         publicId = item.publicId,
                                         kind = item.kind,
@@ -1054,8 +1088,7 @@ class ForwardWorker(
                                         status = "WAITING"
                                     )
                                 }
-                            )
-                        }
+                        )
                         val dbWaiting = dao.getWaitingInvoices()
                         val combinedItems = (
                             pendingResult.items + dbWaiting.map { inv ->
@@ -1068,6 +1101,7 @@ class ForwardWorker(
                                 )
                             }
                         ).distinctBy { it.publicId }
+                            .filterNot { item -> directApprovalItems.any { it.matchedId == item.publicId } }
 
                         if (combinedItems.isEmpty()) {
                             for (rec in sweepMatchingItems) {
@@ -1277,7 +1311,7 @@ class ForwardWorker(
                     nowMs = nowMs
                 )
                 return@withLock if (remaining > 0 && settings.autoSyncAfterErrors) {
-                    schedulePostErrorRecoveryWorker(appContext, delayMs = 20_000L)
+                    schedulePostErrorRecoveryWorker(appContext, delayMs = 120_000L)
                     WorkOutcome.RETRY
                 } else {
                     WorkOutcome.SUCCESS
@@ -1300,7 +1334,7 @@ class ForwardWorker(
                     NotificationHelper.cancelServerErrorNotification(appContext)
                     cancelPostErrorRecoveryWorker(appContext)
                 } else if (remaining > 0 && settings.autoSyncAfterErrors) {
-                    schedulePostErrorRecoveryWorker(appContext, delayMs = 20_000L)
+                    schedulePostErrorRecoveryWorker(appContext, delayMs = 120_000L)
                 }
                 ServerHealthTracker.onRecoverySyncCompleted(
                     recoveredCount = 0,
@@ -1364,9 +1398,8 @@ class ForwardWorker(
                             autoMaxToman = pendingResult.autoMaxToman
                         )
                         val batchNow = System.currentTimeMillis()
-                        if (pendingResult.items.isNotEmpty()) {
-                            dao.upsertServerWaitingInvoices(
-                                pendingResult.items.map { item ->
+                        dao.syncServerWaitingInvoices(
+                            pendingResult.items.map { item ->
                                     com.example.data.PendingInvoiceEntity(
                                         publicId = item.publicId,
                                         kind = item.kind,
@@ -1377,8 +1410,7 @@ class ForwardWorker(
                                         status = "WAITING"
                                     )
                                 }
-                            )
-                        }
+                        )
                         val dbWaiting = dao.getWaitingInvoices()
                         val combinedItems = (
                             pendingResult.items + dbWaiting.map { inv ->
@@ -1391,6 +1423,7 @@ class ForwardWorker(
                                 )
                             }
                         ).distinctBy { it.publicId }
+                            .filterNot { item -> directApprovalItems.any { it.matchedId == item.publicId } }
 
                         if (combinedItems.isEmpty()) {
                             for (rec in sweepMatchingItems) {
@@ -1575,7 +1608,7 @@ class ForwardWorker(
                 NotificationHelper.cancelServerErrorNotification(appContext)
                 cancelPostErrorRecoveryWorker(appContext)
             } else if (settings.autoSyncAfterErrors && remainingErrors > 0) {
-                schedulePostErrorRecoveryWorker(appContext, delayMs = 20_000L)
+                schedulePostErrorRecoveryWorker(appContext, delayMs = 120_000L)
             }
             ServerHealthTracker.onRecoverySyncCompleted(
                 recoveredCount = succeededCount,

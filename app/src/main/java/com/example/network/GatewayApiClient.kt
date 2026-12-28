@@ -315,7 +315,8 @@ object GatewayApiClient {
         bank: String,
         rawSms: String,
         smsReceivedMs: Long,
-        tsMs: Long
+        tsMs: Long,
+        manual: Boolean = false
     ): ApproveResult = withContext(Dispatchers.IO) {
         val cleanToken = cleanCredentialString(token)
         val finalUrl = buildApproveUrl(endpointUrl)
@@ -339,6 +340,7 @@ object GatewayApiClient {
             put("sms_received_ms", smsReceivedMs)
             put("ts", tsMs)
             put("sig", sig)
+            if (manual) put("manual", true)
         }.toString()
 
         val request = try {

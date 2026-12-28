@@ -53,7 +53,7 @@ class ExampleUnitTest {
             "variz 88,000 toman" to Parsed(88_000L, ""),
             "واریز 100,000 تومان معادل 1,000,000 ریال" to Parsed(null, "several_amounts"),
             "پرداخت قبض 120,000 ریال" to Parsed(null, "debit"),
-            "ساتنا واریز 50,000,000 ریال" to Parsed(null, "mixed_direction"),
+            "ساتنا واریز 50,000,000 ریال" to Parsed(50_000_000L, ""),
             "پایا +25,000,000 ریال مانده: 90,000,000" to Parsed(25_000_000L, ""),
             "کسر از حساب 40,000 ریال" to Parsed(null, "debit"),
             "واریز به حساب 09988776655 مبلغ 3,333,330 ریال 2026-11-10 09:15:44" to Parsed(3_333_330L, "")
@@ -65,6 +65,13 @@ class ExampleUnitTest {
             val actual = SmsParser.parse(rawSms)
             assertEquals("Mismatch on sample #$index: $rawSms", expected, actual)
         }
+    }
+
+    @Test
+    fun parse_bluBankDeposit() {
+        val sms = "بلو\nواریز پول\nکاربر عزیز، 21,703,700ریال به حساب شما نشست.\nموجودی: 28,459,366 ریال\n۱۱:۳۹\n۱۴۰۵.۱۰.۰۷"
+        assertEquals(Parsed(21_703_700L, ""), SmsParser.parse(sms))
+        assertEquals("blu", SmsParser.detectBank("", sms).code)
     }
 
     @Test
@@ -118,6 +125,15 @@ class ExampleUnitTest {
         assertEquals(1L, pairs[1].first.id)
         assertEquals("ORD_NEW", pairs[1].second.publicId)
         assertTrue(ambiguous.isEmpty())
+    }
+
+    @Test
+    fun matcher_neverPairsDepositOlderThanItsOrder() {
+        val deposits = listOf(1000L, 2000L, 5000L).mapIndexed { i, at -> Deposit(i + 1L, 100_000L, at) }
+        val items = listOf(Item("order", "A", 100_000L, 0L), Item("order", "B", 100_000L, 3000L))
+
+        val (pairs, _) = Matcher.plan(deposits, items)
+        assertEquals(listOf(1L to "A", 3L to "B"), pairs.map { it.first.id to it.second.publicId })
     }
 
     @Test

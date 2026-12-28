@@ -877,6 +877,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
                         status = SmsStatus.MANUAL.name,
                         matchedKind = finalKind,
                         matchedId = finalPublicId,
+                        reason = "manual_approved",
                         lastError = null
                     )
                 )
@@ -1024,7 +1025,8 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
                 dueMinor = dueMinor,
                 createdMs = nowMs + settings.lastClockOffsetMs,
                 syncedAtMs = nowMs,
-                status = "WAITING"
+                status = "WAITING",
+                source = "local"
             )
             logDao.upsertInvoice(invoice)
 

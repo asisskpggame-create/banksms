@@ -132,29 +132,15 @@ jobs:
           fi
 
           REL_KS="${{ runner.temp }}/release-upload-key.jks"
-          FALLBACK_PASS="asis_release_2026"
-          if [ -n "$KEYSTORE_BASE64_SECRET" ] && [ -n "$STORE_PASS_SECRET" ] && [ -n "$KEY_PASS_SECRET" ]; then
-            echo "Using repository release signing secrets."
-            echo "$KEYSTORE_BASE64_SECRET" | base64 -d > "$REL_KS"
-            echo "KEYSTORE_PATH=$REL_KS" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$STORE_PASS_SECRET" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PASS_SECRET" >> "$GITHUB_ENV"
-          elif [ -f .github/release-key.jks.base64 ]; then
-            echo "Using persistent repository release keystore (.github/release-key.jks.base64) so updates install in-place without uninstalling."
-            base64 -d .github/release-key.jks.base64 > "$REL_KS"
-            echo "KEYSTORE_PATH=$REL_KS" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-          else
-            echo "Fallback: generating release keystore."
-            keytool -genkeypair -v -keystore "$REL_KS" \
-              -storepass "$FALLBACK_PASS" -alias upload -keypass "$FALLBACK_PASS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=ASiS Panel,O=ASiS,C=IR"
-            echo "KEYSTORE_PATH=$REL_KS" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
+          if [ -z "$KEYSTORE_BASE64_SECRET" ] || [ -z "$STORE_PASS_SECRET" ] || [ -z "$KEY_PASS_SECRET" ]; then
+            echo "Release signing requires a securely provisioned keystore and passwords in GitHub Actions secrets." >&2
+            exit 1
           fi
+          printf '%s' "$KEYSTORE_BASE64_SECRET" | base64 -d > "$REL_KS"
+          chmod 600 "$REL_KS"
+          echo "KEYSTORE_PATH=$REL_KS" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASS_SECRET" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS_SECRET" >> "$GITHUB_ENV"
 
       - name: Assemble & Verify Signed Release APK
         run: |
@@ -186,7 +172,7 @@ jobs:
           path: release-assets/*.apk
 
       - name: Publish GitHub Release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gpr'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}

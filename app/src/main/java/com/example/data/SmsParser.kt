@@ -76,9 +76,11 @@ object SmsParser {
         "واریز", "واريز", "دریافت", "ایداع", "إيداع", "افزایش", "بستانکار", "deposit", "credit", "variz"
     )
     private val DEBIT = listOf(
-        "برداشت", "پرداخت", "خرید", "کسر", "انتقال از", "بدهکار", "پایا", "ساتنا", "قبض",
+        "برداشت", "پرداخت", "خرید", "کسر", "انتقال از", "بدهکار", "قبض",
         "withdraw", "debit", "purchase"
     )
+    // Transfer channels: mean "debit" only when the SMS has no credit word («واریز پایا» is a deposit).
+    private val CHANNEL = listOf("پایا", "ساتنا")
     private val BALANCE = listOf("مانده", "موجودی", "باقیمانده", "balance", "bal")
     private val FEE = listOf("کارمزد", "wage", "fee")
     // Marketing / link texts are never a deposit (identical to PROMO_WORDS in the bot's sms_parse.py).
@@ -455,7 +457,7 @@ object SmsParser {
 
         if (has(PROMO, text)) return Parsed(null, "promo")
         val creditMarked = has(CREDIT, cleaned)
-        val debitMarked = has(DEBIT, cleaned)
+        val debitMarked = has(DEBIT, cleaned) || (!creditMarked && has(CHANNEL, cleaned))
         val credits = mutableListOf<Long>()
 
         for (m in NUM.findAll(cleaned)) {
@@ -584,6 +586,23 @@ object SmsParser {
         )
     }
 
+    /**
+     * Only bank messages are kept: a known bank (sender, or its name as a whole word, so «سامانه» is not
+     * «سامان») with a transaction or security text; or an unknown sender whose transaction shows a balance.
+     */
+    fun isBankMessage(sender: String, body: String, parsed: Parsed): Boolean {
+        val text = normalize(body).lowercase(Locale.ROOT)
+        val knownBank = detectBank(sender, "").senderKeywords.isNotEmpty() ||
+            KNOWN_BANKS.any { bank ->
+                bank.bodyKeywords.any { kw ->
+                    Regex("(?<!\\p{L})" + Regex.escape(normalize(kw).lowercase(Locale.ROOT)) + "(?!\\p{L})").containsMatchIn(text)
+                }
+            }
+        val transaction = parsed.amountMinor != null || extractRoughAmountMinor(text) != null
+        return (knownBank && (transaction || has(SECURITY_OTP_KEYWORDS, text))) ||
+            (transaction && has(BALANCE, text))
+    }
+
     fun formatToman(amountRial: Long): String =
         NumberFormat.getNumberInstance(Locale.US).format(amountRial / 10L)
 
@@ -591,6 +610,7 @@ object SmsParser {
         NumberFormat.getNumberInstance(Locale.US).format(amountRial)
 
     fun reasonLabelFa(reason: String): String = when (reason) {
+        "manual_approved" -> "تأیید دستی توسط کاربر"
         "" -> "واریز معتبر (مبلغ دقیق استخراج شد)"
         "test" -> "پیام تست اتصال"
         "empty" -> "متن پیامک خالی است"

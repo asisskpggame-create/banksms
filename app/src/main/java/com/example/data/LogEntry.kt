@@ -1,5 +1,6 @@
 package com.example.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -37,7 +38,9 @@ data class PendingInvoiceEntity(
     val status: String = "WAITING", // "WAITING" | "MATCHED" | "EXPIRED"
     val matchedSmsId: Long? = null,
     val matchedAtMs: Long? = null, // زمان تأیید و ثبت نهایی فاکتور
-    val bankTitle: String? = null  // نام بانک واریزکننده برای نمایش در لیست فاکتورها
+    val bankTitle: String? = null, // نام بانک واریزکننده برای نمایش در لیست فاکتورها
+    @ColumnInfo(defaultValue = "'server'")
+    val source: String = "server"  // "server" | "local" (ثبت دستی؛ با همگام‌سازی پاک نمی‌شود)
 )
 
 @Entity(

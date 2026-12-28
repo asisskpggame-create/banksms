@@ -198,7 +198,7 @@ class ExampleRobolectricTest {
             val unknownFp = com.example.data.SmsParser.fingerprint("98200033", unknownBody)
             val unknownSaved = db.logDao().getByFingerprint(unknownFp)
             assertNotNull(unknownSaved)
-            assertEquals(com.example.data.SmsStatus.UNKNOWN_DEPOSIT.name, unknownSaved?.status)
+            assertEquals(com.example.data.SmsStatus.NEW.name, unknownSaved?.status)
 
             // 3. Incoming 10x discrepancy deposit (2,500,000 Rial instead of 25,000,000 Rial) -> marked as MANUAL («نیاز به بررسی دستی»)
             val manualBody = "بانک ملت\nواریز به حساب\nمبلغ: 2,500,000ریال\nمانده: 172,500,000ریال"
@@ -211,8 +211,8 @@ class ExampleRobolectricTest {
             val manualFp = com.example.data.SmsParser.fingerprint("98200033", manualBody)
             val manualSaved = db.logDao().getByFingerprint(manualFp)
             assertNotNull(manualSaved)
-            assertEquals(com.example.data.SmsStatus.MANUAL.name, manualSaved?.status)
-            assertEquals("ORD-701", manualSaved?.matchedId)
+            assertEquals(com.example.data.SmsStatus.NEW.name, manualSaved?.status)
+            org.junit.Assert.assertNull(manualSaved?.matchedId)
 
             // 4. Server sends invoice inquiry for 80,000,000 Rial (ORD-702) within 1 minute -> matches the UNKNOWN_DEPOSIT in logs!
             val serverInquiryInvoice = com.example.data.PendingInvoiceEntity(

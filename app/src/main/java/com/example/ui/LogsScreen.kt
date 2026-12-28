@@ -101,6 +101,10 @@ private enum class LogFilter(val labelFa: String) {
     IGNORED("نادیده / تست")
 }
 
+// Unmatched deposits are listed only behind the «واریز ناشناس» button
+private fun SmsRecord.isUnknownDeposit(): Boolean =
+    statusEnum == SmsStatus.UNKNOWN_DEPOSIT || reason == "expired_window"
+
 private fun SmsRecord.hasSendError(): Boolean =
     statusEnum == SmsStatus.FAILED ||
         (!lastError.isNullOrBlank() &&
@@ -150,10 +154,8 @@ fun LogsScreen(
     val filterCounts by remember(visibleLogs) {
         derivedStateOf {
             mapOf(
-                LogFilter.ALL to visibleLogs.size,
-                LogFilter.UNKNOWN_DEPOSIT to visibleLogs.count {
-                    it.statusEnum == SmsStatus.UNKNOWN_DEPOSIT
-                },
+                LogFilter.ALL to visibleLogs.count { !it.isUnknownDeposit() },
+                LogFilter.UNKNOWN_DEPOSIT to visibleLogs.count { it.isUnknownDeposit() },
                 LogFilter.MANUAL_AMBIGUOUS to visibleLogs.count {
                     it.statusEnum == SmsStatus.MANUAL ||
                         it.statusEnum == SmsStatus.AMBIGUOUS
@@ -166,7 +168,7 @@ fun LogsScreen(
                         it.statusEnum == SmsStatus.CLAIMED
                 },
                 LogFilter.IGNORED to visibleLogs.count {
-                    it.statusEnum == SmsStatus.IGNORED || it.statusEnum == SmsStatus.EXPIRED
+                    (it.statusEnum == SmsStatus.IGNORED || it.statusEnum == SmsStatus.EXPIRED) && !it.isUnknownDeposit()
                 }
             )
         }
@@ -175,10 +177,8 @@ fun LogsScreen(
     val filteredLogs by remember(visibleLogs, selectedFilter, searchQuery) {
         derivedStateOf {
             val statusFiltered = when (selectedFilter) {
-                LogFilter.ALL -> visibleLogs
-                LogFilter.UNKNOWN_DEPOSIT -> visibleLogs.filter {
-                    it.statusEnum == SmsStatus.UNKNOWN_DEPOSIT
-                }
+                LogFilter.ALL -> visibleLogs.filterNot { it.isUnknownDeposit() }
+                LogFilter.UNKNOWN_DEPOSIT -> visibleLogs.filter { it.isUnknownDeposit() }
                 LogFilter.MANUAL_AMBIGUOUS -> visibleLogs.filter {
                     it.statusEnum == SmsStatus.MANUAL ||
                         it.statusEnum == SmsStatus.AMBIGUOUS
@@ -191,7 +191,7 @@ fun LogsScreen(
                         it.statusEnum == SmsStatus.CLAIMED
                 }
                 LogFilter.IGNORED -> visibleLogs.filter {
-                    it.statusEnum == SmsStatus.IGNORED || it.statusEnum == SmsStatus.EXPIRED
+                    (it.statusEnum == SmsStatus.IGNORED || it.statusEnum == SmsStatus.EXPIRED) && !it.isUnknownDeposit()
                 }
             }
             val q = searchQuery.trim()
@@ -888,7 +888,8 @@ private fun SmsRecordCard(
                     } else if (entry.statusEnum == SmsStatus.AMBIGUOUS ||
                         entry.statusEnum == SmsStatus.MANUAL ||
                         entry.statusEnum == SmsStatus.UNKNOWN_DEPOSIT ||
-                        entry.statusEnum == SmsStatus.FAILED
+                        entry.statusEnum == SmsStatus.FAILED ||
+                        entry.reason == "expired_window"
                     ) {
                         OutlinedButton(
                             onClick = onOpenManualDialog,
