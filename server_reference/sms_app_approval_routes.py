@@ -9,7 +9,7 @@ import time
 from datetime import timedelta
 
 from aiohttp import web
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
@@ -99,6 +99,7 @@ async def sms_approve(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         return json_error(400, "پارامترهای عددی نامعتبر هستند.")
     sig = str(data.get("sig") or "")
+    manual = data.get("manual") is True  # explicit admin approval in the app
 
     now_ms = int(time.time() * 1000)
     if abs(now_ms - ts) > TS_TOLERANCE_MS:
@@ -118,7 +119,9 @@ async def sms_approve(request: web.Request) -> web.Response:
 
     # Lock #5: Check server auto-approve & ceiling
     limit_minor = max(getattr(settings, "sms_auto_max_toman", 0), 0) * 10
-    if not getattr(settings, "sms_auto_approve", True) or (limit_minor > 0 and amount_minor > limit_minor):
+    if not manual and (
+        not getattr(settings, "sms_auto_approve", True) or (limit_minor > 0 and amount_minor > limit_minor)
+    ):
         return web.json_response(
             {"ok": False, "status": "conflict", "reason": "خارج از سقف مجاز یا غیرفعال بودن تأیید خودکار سرور"},
             status=409,
@@ -167,7 +170,13 @@ async def sms_approve(request: web.Request) -> web.Response:
             await session.commit()
         except IntegrityError:
             await session.rollback()
-            return web.json_response({"ok": True, "status": "duplicate"})
+            other = await session.scalar(select(SmsDeposit).where(SmsDeposit.fingerprint == fp))
+            if other is not None and other.matched_id == public_id:
+                return web.json_response({"ok": True, "status": "duplicate"})
+            return web.json_response(
+                {"ok": False, "status": "conflict", "reason": "این پیامک قبلاً پردازش شده است"},
+                status=409,
+            )
 
         try:
             if target.early and not await sms_gateway._promote(session, target):
@@ -186,6 +195,9 @@ async def sms_approve(request: web.Request) -> web.Response:
             await session.commit()
         except Exception:
             await session.rollback()
+            # release the claim, otherwise a retry would be answered "duplicate"
+            await session.execute(delete(SmsDeposit).where(SmsDeposit.fingerprint == fp))
+            await session.commit()
             return web.json_response(
                 {"ok": False, "status": "conflict", "reason": "امکان نهایی‌سازی تأیید سفارش وجود نداشت"},
                 status=409,

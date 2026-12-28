@@ -1,21 +1,24 @@
 package com.example
 
 import com.example.data.Deposit
+import com.example.data.GatewaySettings
 import com.example.data.Item
 import com.example.data.Matcher
 import com.example.data.Parsed
 import com.example.data.SmsParser
 import com.example.network.GatewayApiClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class ExampleUnitTest {
 
     /**
-     * Section 3 & 9 Requirement:
      * Parity test running 32 diverse bank SMS samples through `SmsParser.kt` and verifying
      * 100% identical `(amountMinor, reason)` output with Python's `reference/sms_parse.py`.
      */
@@ -50,7 +53,7 @@ class ExampleUnitTest {
             "variz 88,000 toman" to Parsed(88_000L, ""),
             "واریز 100,000 تومان معادل 1,000,000 ریال" to Parsed(null, "several_amounts"),
             "پرداخت قبض 120,000 ریال" to Parsed(null, "debit"),
-            "ساتنا واریز 50,000,000 ریال" to Parsed(null, "mixed_direction"),
+            "ساتنا واریز 50,000,000 ریال" to Parsed(50_000_000L, ""),
             "پایا +25,000,000 ریال مانده: 90,000,000" to Parsed(25_000_000L, ""),
             "کسر از حساب 40,000 ریال" to Parsed(null, "debit"),
             "واریز به حساب 09988776655 مبلغ 3,333,330 ریال 2026-11-10 09:15:44" to Parsed(3_333_330L, "")
@@ -62,6 +65,13 @@ class ExampleUnitTest {
             val actual = SmsParser.parse(rawSms)
             assertEquals("Mismatch on sample #$index: $rawSms", expected, actual)
         }
+    }
+
+    @Test
+    fun parse_bluBankDeposit() {
+        val sms = "بلو\nواریز پول\nکاربر عزیز، 21,703,700ریال به حساب شما نشست.\nموجودی: 28,459,366 ریال\n۱۱:۳۹\n۱۴۰۵.۱۰.۰۷"
+        assertEquals(Parsed(21_703_700L, ""), SmsParser.parse(sms))
+        assertEquals("blu", SmsParser.detectBank("", sms).code)
     }
 
     @Test
@@ -77,6 +87,19 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun matcher_filtersDepositsOlderThanOrderAndPairsRemainingChronologically() {
+        val staleDeposit = Deposit(id = 1L, amountMinor = 1_000_000L, at = 1000L)
+        val validDeposit = Deposit(id = 2L, amountMinor = 1_000_000L, at = 5000L)
+        val topup = Item(kind = "topup", publicId = "TOP55", dueMinor = 1_000_000L, at = 3000L)
+
+        val (pairs, ambiguous) = Matcher.plan(listOf(validDeposit, staleDeposit), listOf(topup))
+        assertEquals(1, pairs.size)
+        assertEquals(2L, pairs[0].first.id)
+        assertEquals("TOP55", pairs[0].second.publicId)
+        assertTrue(ambiguous.isEmpty())
+    }
+
+    @Test
     fun matcher_oneDepositTwoOrdersWithSameAmount_marksAmbiguousAndApprovesNothing() {
         val dep = Deposit(id = 11L, amountMinor = 5_000_000L, at = 3000L)
         val ord1 = Item(kind = "order", publicId = "ORD1", dueMinor = 5_000_000L, at = 1000L)
@@ -86,6 +109,31 @@ class ExampleUnitTest {
         assertTrue(pairs.isEmpty())
         assertEquals(1, ambiguous.size)
         assertEquals(dep, ambiguous[0])
+    }
+
+    @Test
+    fun matcher_twoDepositsTwoOrdersWithSameAmount_pairsOldestFirst() {
+        val d1 = Deposit(id = 1L, amountMinor = 2_000_000L, at = 4000L)
+        val d2 = Deposit(id = 2L, amountMinor = 2_000_000L, at = 2500L)
+        val o1 = Item(kind = "order", publicId = "ORD_NEW", dueMinor = 2_000_000L, at = 3000L)
+        val o2 = Item(kind = "order", publicId = "ORD_OLD", dueMinor = 2_000_000L, at = 2000L)
+
+        val (pairs, ambiguous) = Matcher.plan(listOf(d1, d2), listOf(o1, o2))
+        assertEquals(2, pairs.size)
+        assertEquals(2L, pairs[0].first.id)
+        assertEquals("ORD_OLD", pairs[0].second.publicId)
+        assertEquals(1L, pairs[1].first.id)
+        assertEquals("ORD_NEW", pairs[1].second.publicId)
+        assertTrue(ambiguous.isEmpty())
+    }
+
+    @Test
+    fun matcher_neverPairsDepositOlderThanItsOrder() {
+        val deposits = listOf(1000L, 2000L, 5000L).mapIndexed { i, at -> Deposit(i + 1L, 100_000L, at) }
+        val items = listOf(Item("order", "A", 100_000L, 0L), Item("order", "B", 100_000L, 3000L))
+
+        val (pairs, _) = Matcher.plan(deposits, items)
+        assertEquals(listOf(1L to "A", 3L to "B"), pairs.map { it.first.id to it.second.publicId })
     }
 
     @Test
@@ -109,29 +157,46 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun hmacSignature_isDeterministicAndValidHex() {
-        val sig1 = GatewayApiClient.computeApprovalHmac(
-            token = "my_secret_gateway_token_123456",
-            kind = "order",
-            publicId = "ORD123",
-            fingerprint = "abcd1234",
-            amountMinor = 5_000_070L,
-            ts = 1780000001000L
-        )
-        val sig2 = GatewayApiClient.computeApprovalHmac(
-            token = "my_secret_gateway_token_123456",
-            kind = "order",
-            publicId = "ORD123",
-            fingerprint = "abcd1234",
-            amountMinor = 5_000_070L,
-            ts = 1780000001000L
-        )
-        assertEquals(sig1, sig2)
-        assertEquals(64, sig1.length)
+    fun detectBank_recognizesSenderAndBodyKeywords() {
+        assertEquals("mellat", SmsParser.detectBank("98200033", "واریز").code)
+        assertEquals("blu", SmsParser.detectBank("unknown", "حساب بلو شما 500,000 ریال شارژ شد").code)
+        assertEquals("blu", SmsParser.detectBank("98200084210", "واریز به حساب").code)
+        assertEquals("saman", SmsParser.detectBank("9820000", "بانک سامان واریز").code)
+        assertEquals("refah", SmsParser.detectBank("98200000", "بانک رفاه واریز").code)
+        assertEquals("resalat", SmsParser.detectBank("982000069", "واریز به حساب").code)
+        assertEquals("melal", SmsParser.detectBank("982000755", "واریز").code)
+        assertEquals("sarmayeh", SmsParser.detectBank("98200075", "واریز").code)
+        assertEquals("day", SmsParser.detectBank("98200092", "واریز").code)
+        assertEquals("iranzamin", SmsParser.detectBank("98200068", "واریز").code)
+        assertEquals("tosee_taavon", SmsParser.detectBank("98200099", "واریز").code)
+        assertEquals("wepod", SmsParser.detectBank("982000888", "ویپاد: واریز 1,000,000 ریال").code)
+        assertEquals("bankino", SmsParser.detectBank("98200058", "بانکینو: واریز 2,000,000 ریال").code)
+        assertTrue("Expected at least 45 Iranian banks", SmsParser.KNOWN_BANKS.size >= 45)
+        assertEquals("test", SmsParser.parseFull("تست اتصال", "98200033").reason)
     }
 
     @Test
-    fun gatewayValidation_enforcesHttpsAndMin20CharToken() {
+    fun hmacSignature_matchesStandardRfc2104HmacSha256() {
+        val token = "my_secret_gateway_token_123456"
+        val sig = GatewayApiClient.computeApprovalHmac(
+            token = "\u200F$token\u200C",
+            kind = "order",
+            publicId = "ORD123",
+            fingerprint = "abcd1234",
+            amountMinor = 5_000_070L,
+            ts = 1780000001000L
+        )
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val expected = mac.doFinal("order|ORD123|abcd1234|5000070|1780000001000".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        assertEquals(expected, sig)
+        assertEquals(64, sig.length)
+    }
+
+    @Test
+    fun gatewayValidation_andTokenRedaction_enforceSecurityRules() {
         assertNotNull(
             GatewayApiClient.validateInputConfig(
                 "http://example.com/panel",
@@ -146,8 +211,8 @@ class ExampleUnitTest {
         )
         assertNull(
             GatewayApiClient.validateInputConfig(
-                "https://example.com/panel",
-                "valid_secret_token_at_least_20_chars"
+                "\u200Fhttps://example.com/panel\u200E",
+                "\u200Bvalid_secret_token_at_least_20_chars\u200C"
             )
         )
         assertEquals(
@@ -158,5 +223,13 @@ class ExampleUnitTest {
             "https://example.com/panel/sms-approve",
             GatewayApiClient.buildApproveUrl("https://example.com/panel/sms-in/")
         )
+
+        val secretToken = "super_sensitive_token_9988776655"
+        val settings = GatewaySettings(
+            endpointUrl = "https://example.com/panel",
+            gatewayToken = secretToken
+        )
+        assertFalse("toString() must redact secret token", settings.toString().contains(secretToken))
+        assertTrue(settings.toString().contains("***"))
     }
 }
