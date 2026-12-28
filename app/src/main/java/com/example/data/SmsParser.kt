@@ -481,6 +481,15 @@ object SmsParser {
         return Parsed(amount, "")
     }
 
+    /** Exact sender match only: a substring match would trust any line that merely contains a bank's number. */
+    fun isTrustedBankSender(sender: String?): Boolean {
+        fun key(s: String) = s.trim().lowercase(Locale.ROOT).removePrefix("+").removePrefix("0098").removePrefix("98")
+        val wanted = key(sender ?: "")
+        if (wanted.isEmpty()) return false
+        return customSenderToBankCode.keys.any { key(it) == wanted } ||
+            KNOWN_BANKS.any { bank -> bank.senderKeywords.any { key(it) == wanted } }
+    }
+
     fun detectBank(sender: String?, body: String?): BankInfo {
         val cleanSender = (sender ?: "").trim().lowercase(Locale.ROOT)
         val cleanBody = normalize(body).lowercase(Locale.ROOT)

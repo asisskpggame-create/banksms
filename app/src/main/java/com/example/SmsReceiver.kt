@@ -200,7 +200,7 @@ class SmsReceiver : BroadcastReceiver() {
                 receivedMs = receivedAtMs,
                 storedMs = storedAtMs,
                 decidedMs = if (initialStatus == SmsStatus.IGNORED) storedAtMs else null,
-                lastError = decisionNote
+                lastError = null
             )
 
             val rowId = dao.insertIgnoreDuplicate(record)

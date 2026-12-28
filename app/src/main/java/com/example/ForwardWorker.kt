@@ -192,6 +192,21 @@ class ForwardWorker(
             return deletedSms
         }
 
+        /** Returns why this deposit must not be sent without a human, or null when it may be. */
+        private fun autoSendBlockReason(
+            rec: SmsRecord,
+            settings: com.example.data.GatewaySettings
+        ): String? {
+            if (rec.reason == "manual_approved") return null
+            val limitMinor = settings.effectiveMaxToman * 10L
+            return when {
+                !settings.autoApproveInApp -> "تأیید خودکار خاموش است"
+                limitMinor > 0L && (rec.amountMinor ?: 0L) > limitMinor -> "مبلغ بالاتر از سقف تأیید خودکار است"
+                !com.example.data.SmsParser.isTrustedBankSender(rec.bank) -> "سرشمارهٔ فرستنده در فهرست بانک‌ها نیست"
+                else -> null
+            }
+        }
+
         private suspend fun executeSweepLocked(appContext: Context): WorkOutcome = workerMutex.withLock {
             val db = AppDatabase.getInstance(appContext)
             val dao = db.logDao()
@@ -201,6 +216,9 @@ class ForwardWorker(
             // 1. Delete old SMS records & retry telemetry (15 days when enabled, else 30-day cap)
             performLogRetentionCleanupLocked(dao = dao, settingsRepo = settingsRepo)
             dao.releaseStaleClaims()
+            if (!settings.serviceEnabled) {
+                return@withLock WorkOutcome.SUCCESS
+            }
 
             val activeDeposits = dao.getActiveDepositsForMatching()
             if (activeDeposits.isEmpty()) {
@@ -638,6 +656,28 @@ class ForwardWorker(
             var shouldRetry = false
 
             for (entry in deposits) {
+                if (!settings.serviceEnabled && entry.reason != "manual_approved") continue
+                val blockReason = autoSendBlockReason(entry, settings)
+                if (blockReason != null) {
+                    dao.update(
+                        entry.copy(
+                            status = SmsStatus.MANUAL.name,
+                            decidedMs = System.currentTimeMillis(),
+                            lastError = "$blockReason؛ در ربات بررسی کنید.",
+                            nextRetryAtMs = null
+                        )
+                    )
+                    entry.amountMinor?.let {
+                        NotificationHelper.notifyManualApprovalNeeded(
+                            context = appContext,
+                            depositId = entry.id,
+                            amountMinor = it,
+                            matchedLabel = "SMS-${entry.id}",
+                            whyNote = blockReason
+                        )
+                    }
+                    continue
+                }
                 val wasRetry = isBatchRetryContext || entry.attempts > 0 || entry.statusEnum == SmsStatus.RETRY
                 val res = GatewayApiClient.sendSms(
                     endpointUrl = settings.endpointUrl,
@@ -795,6 +835,29 @@ class ForwardWorker(
             val amountMinor = rec.amountMinor ?: return ApprovalStepOutcome.DONE
             val settings = settingsRepo.readSettings()
             val wasRetryRecord = isRetryContext || rec.attempts > 0 || rec.statusEnum == SmsStatus.RETRY
+
+            if (!settings.serviceEnabled && rec.reason != "manual_approved") return ApprovalStepOutcome.DONE
+            val blockReason = autoSendBlockReason(rec, settings)
+            if (blockReason != null) {
+                dao.update(
+                    rec.copy(
+                        status = SmsStatus.MANUAL.name,
+                        matchedKind = itemKind,
+                        matchedId = itemPublicId,
+                        decidedMs = System.currentTimeMillis(),
+                        lastError = blockReason,
+                        nextRetryAtMs = null
+                    )
+                )
+                NotificationHelper.notifyManualApprovalNeeded(
+                    context = appContext,
+                    depositId = rec.id,
+                    amountMinor = amountMinor,
+                    matchedLabel = itemPublicId,
+                    whyNote = blockReason
+                )
+                return ApprovalStepOutcome.DONE
+            }
 
             val claimedRows = dao.claimForApproval(rec.id, itemKind, itemPublicId)
             if (claimedRows == 0 && rec.statusEnum != SmsStatus.CLAIMED) {
