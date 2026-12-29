@@ -186,6 +186,8 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        com.example.ui.components.ExtraApisCard()
+
         // Top Security & Sync Overview Strip
         Surface(
             modifier = Modifier

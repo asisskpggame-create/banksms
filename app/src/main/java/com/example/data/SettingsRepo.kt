@@ -42,6 +42,7 @@ enum class AppThemeMode(
 data class GatewaySettings(
     val endpointUrl: String = "",
     val gatewayToken: String = "",
+    val extraApisRaw: String = "",
     val serviceEnabled: Boolean = true,
     val autoApproveInApp: Boolean = true, // پیش‌فرض: روشن (سرور هم سقف و قفل‌های ایمنی را اعمال می‌کند)
     val localMaxToman: Long = 0L,          // ۰ یعنی استفاده از auto_max_toman سرور
@@ -224,6 +225,7 @@ class SettingsRepo private constructor(context: Context) {
                 )
             }
             GatewaySettings(
+                extraApisRaw = prefs.getString("extra_apis", "") ?: "",
                 endpointUrl = prefs.getString(KEY_ENDPOINT_URL, "") ?: "",
                 gatewayToken = prefs.getString(KEY_GATEWAY_TOKEN, "") ?: "",
                 serviceEnabled = prefs.getBoolean(KEY_SERVICE_ENABLED, true),
@@ -362,6 +364,10 @@ class SettingsRepo private constructor(context: Context) {
             putString(KEY_LAST_TOKEN_ERROR, null)
         }
         _settingsFlow.value = readSettings()
+    }
+
+    fun setExtraApisRaw(raw: String) {
+        safeEdit { putString("extra_apis", raw) }
     }
 
     fun setServiceEnabled(enabled: Boolean) {

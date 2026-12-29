@@ -242,10 +242,7 @@ class ForwardWorker(
             }
 
             // 2. Fetch waiting items from `GET /sms-pending`
-            val pendingResult = GatewayApiClient.fetchPendingItems(
-                endpointUrl = settings.endpointUrl,
-                token = settings.gatewayToken
-            )
+            val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)
 
             val pendingSuccess = when (pendingResult) {
                 is PendingFetchResult.Success -> {
@@ -868,9 +865,8 @@ class ForwardWorker(
             val serverAlignedReceivedMs = currentBeforeCall.receivedMs + clockOffsetMs
             val serverAlignedNowMs = System.currentTimeMillis() + clockOffsetMs
 
-            val result = GatewayApiClient.sendApproveRequest(
-                endpointUrl = settings.endpointUrl,
-                token = settings.gatewayToken,
+            val result = com.example.network.MultiGateway.sendApproveRequest(
+                settings = settings,
                 kind = itemKind,
                 publicId = itemPublicId,
                 fingerprint = currentBeforeCall.fingerprint,
@@ -1128,7 +1124,7 @@ class ForwardWorker(
             }
 
             if (sweepMatchingItems.isNotEmpty()) {
-                when (val pendingResult = GatewayApiClient.fetchPendingItems(settings.endpointUrl, settings.gatewayToken)) {
+                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)) {
                     is PendingFetchResult.Success -> {
                         NotificationHelper.cancelServerErrorNotification(appContext)
                         settingsRepo.recordTokenError(null)
@@ -1450,7 +1446,7 @@ class ForwardWorker(
             }
 
             if (sweepMatchingItems.isNotEmpty()) {
-                when (val pendingResult = GatewayApiClient.fetchPendingItems(settings.endpointUrl, settings.gatewayToken)) {
+                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)) {
                     is PendingFetchResult.Success -> {
                         NotificationHelper.cancelServerErrorNotification(appContext)
                         settingsRepo.recordTokenError(null)

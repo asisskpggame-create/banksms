@@ -61,8 +61,14 @@ fun ApprovedInvoicesLedgerCard(
     invoices: List<PendingInvoiceEntity>,
     modifier: Modifier = Modifier
 ) {
-    val approvedInvoices = remember(invoices) {
-        invoices.filter { it.status == "MATCHED" }
+    // null = all APIs, "" = main API
+    var apiFilter by remember { mutableStateOf<String?>(null) }
+    fun apiOf(id: String) = if ('~' in id) id.substringBefore('~') else ""
+    val apiNames = remember(invoices) {
+        invoices.filter { it.status == "MATCHED" }.map { apiOf(it.publicId) }.distinct()
+    }
+    val approvedInvoices = remember(invoices, apiFilter) {
+        invoices.filter { it.status == "MATCHED" && (apiFilter == null || apiOf(it.publicId) == apiFilter) }
             .sortedByDescending { it.matchedAtMs ?: it.syncedAtMs }
     }
     val totalMinor = remember(approvedInvoices) {
@@ -203,6 +209,18 @@ fun ApprovedInvoicesLedgerCard(
                 )
             }
         } else {
+            if (apiNames.size > 1 || apiFilter != null) {
+                androidx.compose.foundation.lazy.LazyRow {
+                    items((listOf<String?>(null) + apiNames).size) { i ->
+                        val key = (listOf<String?>(null) + apiNames)[i]
+                        androidx.compose.material3.TextButton(onClick = { apiFilter = key }) {
+                            androidx.compose.material3.Text(
+                                (if (apiFilter == key) "✓ " else "") + when (key) { null -> "همه"; "" -> "اصلی"; else -> key }
+                            )
+                        }
+                    }
+                }
+            }
             val visibleInvoices = if (expanded) approvedInvoices else approvedInvoices.take(5)
             Column(
                 modifier = Modifier.animateContentSize(animationSpec = AsisMotion.smoothSpring()),
