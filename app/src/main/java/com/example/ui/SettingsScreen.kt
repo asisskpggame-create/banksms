@@ -186,8 +186,6 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        com.example.ui.components.ExtraApisCard()
-
         // Top Security & Sync Overview Strip
         Surface(
             modifier = Modifier
@@ -575,6 +573,15 @@ fun SettingsScreen(
             ) {
                 TestConnectionResultBanner(testConnectionState = testConnectionState)
             }
+        }
+
+        if (showServer) {
+            com.example.ui.components.ExtraApisCard()
+            com.example.ui.components.GatewaysStatusCard(
+                mainUrl = settings.endpointUrl,
+                mainToken = settings.gatewayToken,
+                extraApisRaw = settings.extraApisRaw
+            )
         }
 
         // 2. MATCHING & CUSTOM SMS FILTERS

@@ -232,4 +232,27 @@ class ExampleUnitTest {
         assertFalse("toString() must redact secret token", settings.toString().contains(secretToken))
         assertTrue(settings.toString().contains("***"))
     }
+
+    @Test
+    fun gatewayProbe_listsMainAndEnabledExtrasOnce() {
+        val raw = com.example.network.ExtraApi.serialize(
+            listOf(
+                com.example.network.ExtraApi("b", "https://b.example/api", "token_b"),
+                com.example.network.ExtraApi("off", "https://off.example/api", "token_off", false),
+                com.example.network.ExtraApi("dup", "https://a.example/panel/sms-in", "token_dup")
+            )
+        )
+        val names = com.example.network.GatewayProbe
+            .targets("https://a.example/panel", "token_a", raw).map { it.name }
+        assertEquals(listOf(com.example.network.GatewayProbe.MAIN_NAME, "b"), names)
+    }
+
+    @Test
+    fun gatewayProbe_summaryAndHost() {
+        val up = com.example.network.GatewayStatus("a", "a.example", true, "")
+        val down = up.copy(ok = false)
+        assertEquals("هر 2 درگاه متصل است", com.example.network.GatewayProbe.summary(listOf(up, up)))
+        assertEquals("1 از 2 درگاه متصل است", com.example.network.GatewayProbe.summary(listOf(up, down)))
+        assertEquals("a.example:8443", com.example.network.GatewayProbe.hostOf("https://a.example:8443/p/sms-in"))
+    }
 }

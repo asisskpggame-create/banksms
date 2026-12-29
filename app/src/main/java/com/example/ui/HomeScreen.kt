@@ -195,6 +195,14 @@ fun HomeScreen(
             onOpenSettings = onNavigateToSettings
         )
 
+        if (com.example.network.ExtraApi.parse(settings.extraApisRaw).any { it.enabled }) {
+            com.example.ui.components.GatewaysStatusCard(
+                mainUrl = settings.endpointUrl,
+                mainToken = settings.gatewayToken,
+                extraApisRaw = settings.extraApisRaw
+            )
+        }
+
         ServiceHeroCard(
             settings = settings,
             isOnline = isOnline,

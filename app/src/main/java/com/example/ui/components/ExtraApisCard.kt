@@ -26,6 +26,7 @@ fun ExtraApisCard() {
 
     val scope = rememberCoroutineScope()
     var testResult by remember { mutableStateOf<String?>(null) }
+    var showForm by remember { mutableStateOf(false) }
 
     fun save(list: List<ExtraApi>) {
         repo.setExtraApisRaw(ExtraApi.serialize(list))
@@ -34,11 +35,16 @@ fun ExtraApisCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("APIهای اضافه", style = MaterialTheme.typography.titleMedium)
+            Text("درگاه‌های اضافه", style = MaterialTheme.typography.titleMedium)
+            if (apis.isEmpty()) Text("هنوز درگاه دومی اضافه نشده است.", style = MaterialTheme.typography.bodySmall)
             apis.forEach { api ->
-                Text("${api.name}\n${api.url}")
+                HorizontalDivider()
+                Text(api.name, style = MaterialTheme.typography.titleSmall)
+                Text(api.url, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(api.enabled, { on -> save(apis.map { if (it.name == api.name) it.copy(enabled = on) else it }) })
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (api.enabled) "روشن" else "خاموش", Modifier.weight(1f))
                     TextButton(onClick = {
                         testResult = "در حال تست…"
                         scope.launch {
@@ -56,25 +62,31 @@ fun ExtraApisCard() {
                 }
             }
             testResult?.let { Text(it) }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("نام (مثلاً فروشگاه ۲)") }, singleLine = true)
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("آدرس API") }, singleLine = true)
-            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("توکن") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation())
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = {
-                val n = name.replace("~", "").trim()
-                error = when {
-                    n.isEmpty() || apis.any { it.name == n } -> "نام خالی یا تکراری است"
-                    (apis.map { it.url } + repo.readSettings().endpointUrl).any {
-                        GatewayApiClient.extractBasePanelUrl(it).equals(GatewayApiClient.extractBasePanelUrl(url), ignoreCase = true)
-                    } -> "این آدرس قبلاً ثبت شده است"
-                    else -> GatewayApiClient.validateInputConfig(url, token)
-                }
-                if (error == null) {
-                    save(apis + ExtraApi(n, GatewayApiClient.cleanCredentialString(url), GatewayApiClient.cleanCredentialString(token)))
-                    name = ""; url = ""; token = ""
-                }
-            }) { Text("افزودن") }
+            HorizontalDivider()
+            TextButton(onClick = { showForm = !showForm; error = null }) {
+                Text(if (showForm) "بستن فرم" else "+ افزودن درگاه")
+            }
+            if (showForm) {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("نام (مثلاً فروشگاه ۲)") }, singleLine = true)
+                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("آدرس API") }, singleLine = true)
+                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("توکن") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(onClick = {
+                    val n = name.replace("~", "").trim()
+                    error = when {
+                        n.isEmpty() || apis.any { it.name == n } -> "نام خالی یا تکراری است"
+                        (apis.map { it.url } + repo.readSettings().endpointUrl).any {
+                            GatewayApiClient.extractBasePanelUrl(it).equals(GatewayApiClient.extractBasePanelUrl(url), ignoreCase = true)
+                        } -> "این آدرس قبلاً ثبت شده است"
+                        else -> GatewayApiClient.validateInputConfig(url, token)
+                    }
+                    if (error == null) {
+                        save(apis + ExtraApi(n, GatewayApiClient.cleanCredentialString(url), GatewayApiClient.cleanCredentialString(token)))
+                        name = ""; url = ""; token = ""; showForm = false
+                    }
+                }) { Text("افزودن") }
+            }
         }
     }
 }

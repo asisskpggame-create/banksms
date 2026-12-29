@@ -386,6 +386,7 @@ class SettingsRepo private constructor(context: Context) {
 
     fun setExtraApisRaw(raw: String) {
         safeEdit { putString("extra_apis", raw) }
+        _settingsFlow.value = readSettings()
     }
 
     fun setServiceEnabled(enabled: Boolean) {
