@@ -366,6 +366,24 @@ class SettingsRepo private constructor(context: Context) {
         _settingsFlow.value = readSettings()
     }
 
+    /** Sync metadata of one API; name "" is the main API. */
+    fun saveApiMeta(name: String, clockOffsetMs: Long, windowHours: Int, autoMaxToman: Long) {
+        safeEdit {
+            putLong("api_offset_$name", clockOffsetMs)
+            putInt("api_window_$name", maxOf(1, windowHours))
+            putLong("api_max_$name", maxOf(0L, autoMaxToman))
+        }
+    }
+
+    fun apiClockOffsetMs(name: String): Long? =
+        if (prefs.contains("api_offset_$name")) prefs.getLong("api_offset_$name", 0L) else null
+
+    fun apiWindowHours(name: String): Int? =
+        if (prefs.contains("api_window_$name")) prefs.getInt("api_window_$name", 24) else null
+
+    fun apiMaxToman(name: String): Long? =
+        if (prefs.contains("api_max_$name")) prefs.getLong("api_max_$name", 0L) else null
+
     fun setExtraApisRaw(raw: String) {
         safeEdit { putString("extra_apis", raw) }
     }

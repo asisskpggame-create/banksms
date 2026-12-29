@@ -195,12 +195,21 @@ class ForwardWorker(
         /** Returns why this deposit must not be sent without a human, or null when it may be. */
         private fun autoSendBlockReason(
             rec: SmsRecord,
-            settings: com.example.data.GatewaySettings
+            settings: com.example.data.GatewaySettings,
+            repo: SettingsRepo,
+            publicId: String? = null
         ): String? {
             if (rec.reason == "manual_approved") return null
-            val limitMinor = settings.effectiveMaxToman * 10L
+            val api = com.example.network.MultiGateway.apiNameOf(publicId)
+            val apiSettings = repo.apiMaxToman(api)
+                ?.let { settings.copy(lastServerMaxToman = it) } ?: settings
+            val windowHours = repo.apiWindowHours(api) ?: settings.lastServerWindowHours
+            val limitMinor = apiSettings.effectiveMaxToman * 10L
             return when {
                 !settings.autoApproveInApp -> "تأیید خودکار خاموش است"
+                publicId != null && com.example.network.ExtraApi.parse(settings.extraApisRaw).any { it.enabled } &&
+                    System.currentTimeMillis() - rec.receivedMs >
+                    TimeUnit.HOURS.toMillis(windowHours.toLong()) -> "واریز قدیمی‌تر از پنجرهٔ تطبیق این سرور است"
                 limitMinor > 0L && (rec.amountMinor ?: 0L) > limitMinor -> "مبلغ بالاتر از سقف تأیید خودکار است"
                 !com.example.data.SmsParser.isTrustedBankSender(rec.bank) -> "سرشمارهٔ فرستنده در فهرست بانک‌ها نیست"
                 else -> null
@@ -242,7 +251,7 @@ class ForwardWorker(
             }
 
             // 2. Fetch waiting items from `GET /sms-pending`
-            val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)
+            val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings, settingsRepo)
 
             val pendingSuccess = when (pendingResult) {
                 is PendingFetchResult.Success -> {
@@ -389,7 +398,8 @@ class ForwardWorker(
             )
 
             // 3. Expire `NEW` and `UNKNOWN_DEPOSIT` deposits older than `match_window_hours` (using server clock)
-            val windowMs = TimeUnit.HOURS.toMillis(pendingSuccess.matchWindowHours.toLong().coerceAtLeast(1L))
+            val windowMs = TimeUnit.HOURS.toMillis(com.example.network.MultiGateway
+                .maxWindowHours(settings, settingsRepo, pendingSuccess.matchWindowHours).toLong())
             val phoneCutoffMs = (pendingSuccess.serverNowMs - windowMs) - clockOffsetMs
             dao.expireOldNewDeposits(cutoffMs = phoneCutoffMs, nowMs = nowMs)
 
@@ -654,7 +664,7 @@ class ForwardWorker(
 
             for (entry in deposits) {
                 if (!settings.serviceEnabled && entry.reason != "manual_approved") continue
-                val blockReason = autoSendBlockReason(entry, settings)
+                val blockReason = autoSendBlockReason(entry, settings, settingsRepo)
                 if (blockReason != null) {
                     dao.update(
                         entry.copy(
@@ -834,7 +844,7 @@ class ForwardWorker(
             val wasRetryRecord = isRetryContext || rec.attempts > 0 || rec.statusEnum == SmsStatus.RETRY
 
             if (!settings.serviceEnabled && rec.reason != "manual_approved") return ApprovalStepOutcome.DONE
-            val blockReason = autoSendBlockReason(rec, settings)
+            val blockReason = autoSendBlockReason(rec, settings, settingsRepo, itemPublicId)
             if (blockReason != null) {
                 dao.update(
                     rec.copy(
@@ -867,6 +877,7 @@ class ForwardWorker(
 
             val result = com.example.network.MultiGateway.sendApproveRequest(
                 settings = settings,
+                repo = settingsRepo,
                 kind = itemKind,
                 publicId = itemPublicId,
                 fingerprint = currentBeforeCall.fingerprint,
@@ -1124,7 +1135,7 @@ class ForwardWorker(
             }
 
             if (sweepMatchingItems.isNotEmpty()) {
-                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)) {
+                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings, settingsRepo)) {
                     is PendingFetchResult.Success -> {
                         NotificationHelper.cancelServerErrorNotification(appContext)
                         settingsRepo.recordTokenError(null)
@@ -1446,7 +1457,7 @@ class ForwardWorker(
             }
 
             if (sweepMatchingItems.isNotEmpty()) {
-                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings)) {
+                when (val pendingResult = com.example.network.MultiGateway.fetchPendingItems(settings, settingsRepo)) {
                     is PendingFetchResult.Success -> {
                         NotificationHelper.cancelServerErrorNotification(appContext)
                         settingsRepo.recordTokenError(null)

@@ -963,7 +963,15 @@ private fun ManualOrderApproveDialog(
     onDismiss: () -> Unit,
     onConfirm: (publicId: String, kind: String) -> Unit
 ) {
-    var publicId by rememberSaveable { mutableStateOf(record.matchedId.orEmpty()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val apiNames = remember {
+        val raw = com.example.data.SettingsRepo.getInstance(context).readSettings().extraApisRaw
+        com.example.network.ExtraApi.parse(raw).filter { it.enabled }.map { it.name }
+    }
+    var api by rememberSaveable {
+        mutableStateOf(com.example.network.MultiGateway.apiNameOf(record.matchedId))
+    }
+    var publicId by rememberSaveable { mutableStateOf(record.matchedId.orEmpty().substringAfter('~')) }
     var kind by rememberSaveable { mutableStateOf(record.matchedKind ?: "order") }
 
     AsisSpringModal(
@@ -995,6 +1003,17 @@ private fun ManualOrderApproveDialog(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (apiNames.isNotEmpty()) {
+                Column {
+                    (listOf("") + apiNames).forEach { name ->
+                        FilterChip(
+                            selected = api == name,
+                            onClick = { api = name },
+                            label = { Text(name.ifEmpty { "API اصلی" }) }
+                        )
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = kind == "order",
@@ -1015,7 +1034,7 @@ private fun ManualOrderApproveDialog(
                     Text("انصراف")
                 }
                 Button(
-                    onClick = { triggerClose { onConfirm(publicId.trim(), kind) } },
+                    onClick = { triggerClose { onConfirm(if (api.isEmpty()) publicId.trim() else "$api~${publicId.trim()}", kind) } },
                     enabled = publicId.isNotBlank(),
                     shape = RoundedCornerShape(12.dp)
                 ) {

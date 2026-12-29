@@ -42,8 +42,14 @@ fun ExtraApisCard() {
                     TextButton(onClick = {
                         testResult = "در حال تست…"
                         scope.launch {
-                            val res = GatewayApiClient.fetchPendingItems(api.url, api.token)
-                            testResult = "${api.name}: " + if (res is PendingFetchResult.Success) "متصل، ${res.items.size} سفارش منتظر" else "ناموفق"
+                            val res = GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false)
+                            testResult = "${api.name}: " + if (res is PendingFetchResult.Success) "متصل، ${res.items.size} سفارش منتظر" else when (res) {
+                                is PendingFetchResult.Unauthorized401 -> res.message
+                                is PendingFetchResult.NotFound404FallbackToSmsIn -> "این سرور /sms-pending ندارد"
+                                is PendingFetchResult.PermanentError -> res.message
+                                is PendingFetchResult.RetryableError -> res.message
+                                else -> "ناموفق"
+                            }
                         }
                     }) { Text("تست") }
                     TextButton(onClick = { save(apis - api) }) { Text("حذف") }
@@ -59,6 +65,9 @@ fun ExtraApisCard() {
                 val n = name.replace("~", "").trim()
                 error = when {
                     n.isEmpty() || apis.any { it.name == n } -> "نام خالی یا تکراری است"
+                    (apis.map { it.url } + repo.readSettings().endpointUrl).any {
+                        GatewayApiClient.extractBasePanelUrl(it).equals(GatewayApiClient.extractBasePanelUrl(url), ignoreCase = true)
+                    } -> "این آدرس قبلاً ثبت شده است"
                     else -> GatewayApiClient.validateInputConfig(url, token)
                 }
                 if (error == null) {

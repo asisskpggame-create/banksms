@@ -1,9 +1,12 @@
 package com.example.network
 
 import com.example.data.GatewaySettings
+import com.example.data.SettingsRepo
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 data class ExtraApi(val name: String, val url: String, val token: String, val enabled: Boolean = true) {
     companion object {
@@ -20,24 +23,49 @@ data class ExtraApi(val name: String, val url: String, val token: String, val en
 
 /** Orders of extra APIs are stored as "name~publicId"; the main API keeps the plain publicId. */
 object MultiGateway {
-    private val offsets = ConcurrentHashMap<String, Long>()
+    fun apiNameOf(publicId: String?): String =
+        if (publicId != null && '~' in publicId) publicId.substringBefore('~') else ""
+
+    /** Longest match window among the main and enabled extra APIs. */
+    fun maxWindowHours(settings: GatewaySettings, repo: SettingsRepo, mainHours: Int): Int =
+        ExtraApi.parse(settings.extraApisRaw).filter { it.enabled }
+            .mapNotNull { repo.apiWindowHours(it.name) }
+            .fold(mainHours) { a, b -> maxOf(a, b) }
 
     // All-or-nothing: a partial list would delete orders and hide same-amount ambiguity.
-    suspend fun fetchPendingItems(settings: GatewaySettings): PendingFetchResult {
+    suspend fun fetchPendingItems(settings: GatewaySettings, repo: SettingsRepo): PendingFetchResult {
         val main = GatewayApiClient.fetchPendingItems(settings.endpointUrl, settings.gatewayToken)
+        // The same panel listed twice would duplicate every order and make each deposit ambiguous.
+        val mainBase = GatewayApiClient.extractBasePanelUrl(settings.endpointUrl).lowercase()
         val extras = ExtraApi.parse(settings.extraApisRaw).filter { it.enabled }
+            .distinctBy { GatewayApiClient.extractBasePanelUrl(it.url).lowercase() }
+            .filter { GatewayApiClient.extractBasePanelUrl(it.url).lowercase() != mainBase }
+        if (main is PendingFetchResult.Success) {
+            repo.saveApiMeta("", main.clockOffsetMs, main.matchWindowHours, main.autoMaxToman)
+        }
         if (extras.isEmpty()) return main
         if (main !is PendingFetchResult.Success) {
             return if (main is PendingFetchResult.NotFound404FallbackToSmsIn)
                 PendingFetchResult.RetryableError(404, main.message) else main
         }
         val items = main.items.toMutableList()
-        for (api in extras) {
-            val res = GatewayApiClient.fetchPendingItems(api.url, api.token)
+        val results = coroutineScope {
+            extras.map { api ->
+                async { api to GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false) }
+            }.awaitAll()
+        }
+        for ((api, res) in results) {
             if (res !is PendingFetchResult.Success) {
-                return PendingFetchResult.RetryableError(null, "خطا در دریافت سفارش‌های «${api.name}»")
+                val why = when (res) {
+                    is PendingFetchResult.Unauthorized401 -> res.message
+                    is PendingFetchResult.NotFound404FallbackToSmsIn -> res.message
+                    is PendingFetchResult.PermanentError -> res.message
+                    is PendingFetchResult.RetryableError -> res.message
+                    else -> ""
+                }
+                return PendingFetchResult.RetryableError(null, "خطا در دریافت سفارش‌های «${api.name}»: $why")
             }
-            offsets[api.name] = res.clockOffsetMs
+            repo.saveApiMeta(api.name, res.clockOffsetMs, res.matchWindowHours, res.autoMaxToman)
             // Express order times on the main server's clock, which the matcher uses.
             val diff = main.clockOffsetMs - res.clockOffsetMs
             items += res.items.map { it.copy(publicId = "${api.name}~${it.publicId}", at = it.at + diff) }
@@ -46,7 +74,7 @@ object MultiGateway {
     }
 
     suspend fun sendApproveRequest(
-        settings: GatewaySettings, kind: String, publicId: String, fingerprint: String,
+        settings: GatewaySettings, repo: SettingsRepo, kind: String, publicId: String, fingerprint: String,
         amountMinor: Long, bank: String, rawSms: String, smsReceivedMs: Long, tsMs: Long, manual: Boolean
     ): ApproveResult {
         val name = if ('~' in publicId) publicId.substringBefore('~') else null
@@ -56,7 +84,7 @@ object MultiGateway {
         }
         // Re-align timestamps to the clock of the target server.
         val now = System.currentTimeMillis()
-        val shift = name?.let { offsets[it] }?.let { now + it - tsMs } ?: 0L
+        val shift = name?.let { repo.apiClockOffsetMs(it) }?.let { now + it - tsMs } ?: 0L
         val result = GatewayApiClient.sendApproveRequest(
             endpointUrl = api?.url ?: settings.endpointUrl,
             token = api?.token ?: settings.gatewayToken,

@@ -185,7 +185,8 @@ object GatewayApiClient {
      */
     suspend fun fetchPendingItems(
         endpointUrl: String,
-        token: String
+        token: String,
+        trackHealth: Boolean = true
     ): PendingFetchResult = withContext(Dispatchers.IO) {
         val validationError = validateInputConfig(endpointUrl, token)
         if (validationError != null) {
@@ -219,7 +220,7 @@ object GatewayApiClient {
 
                 when {
                     code in 200..299 && json != null -> {
-                        ServerHealthTracker.recordSuccess(httpCode = code, latencyMs = latencyMs)
+                        if (trackHealth) ServerHealthTracker.recordSuccess(httpCode = code, latencyMs = latencyMs)
                         val serverNowMs = json.optLong("server_now_ms", phoneMidpointMs)
                         val offsetMs = serverNowMs - phoneMidpointMs
                         val matchWindowHours = json.optInt("match_window_hours", 24).coerceAtLeast(1)
@@ -255,35 +256,35 @@ object GatewayApiClient {
                     }
                     code == 401 -> {
                         val msg = errMsg ?: "توکن نامعتبر است (خطای ۴۰۱)."
-                        ServerHealthTracker.recordFailure(httpCode = 401, errorMessage = msg, latencyMs = latencyMs)
+                        if (trackHealth) ServerHealthTracker.recordFailure(httpCode = 401, errorMessage = msg, latencyMs = latencyMs)
                         PendingFetchResult.Unauthorized401(msg)
                     }
                     code == 404 || code == 405 -> {
                         // Server is reachable (classic /sms-in mode)
-                        ServerHealthTracker.recordSuccess(httpCode = code, latencyMs = latencyMs)
+                        if (trackHealth) ServerHealthTracker.recordSuccess(httpCode = code, latencyMs = latencyMs)
                         PendingFetchResult.NotFound404FallbackToSmsIn(
                             errMsg ?: "سرور روی نسخهٔ کلاسیک /sms-in است؛ ارسال مستقیم به /sms-in انجام می‌شود."
                         )
                     }
                     code == 429 -> {
                         val msg = errMsg ?: "محدودیت نرخ سرور (۴۲۹)؛ چند دقیقه بعد دوباره تلاش می‌شود."
-                        ServerHealthTracker.recordFailure(httpCode = 429, errorMessage = msg, latencyMs = latencyMs)
+                        if (trackHealth) ServerHealthTracker.recordFailure(httpCode = 429, errorMessage = msg, latencyMs = latencyMs)
                         PendingFetchResult.RetryableError(429, msg)
                     }
                     else -> {
                         val msg = errMsg ?: "خطای موقت در دریافت لیست سفارش‌های منتظر (کد $code)."
-                        ServerHealthTracker.recordFailure(httpCode = code, errorMessage = msg, latencyMs = latencyMs)
+                        if (trackHealth) ServerHealthTracker.recordFailure(httpCode = code, errorMessage = msg, latencyMs = latencyMs)
                         PendingFetchResult.RetryableError(code, msg)
                     }
                 }
             }
         } catch (e: IOException) {
             val msg = describeNetworkException(e)
-            ServerHealthTracker.recordFailure(httpCode = null, errorMessage = msg)
+            if (trackHealth) ServerHealthTracker.recordFailure(httpCode = null, errorMessage = msg)
             PendingFetchResult.RetryableError(null, msg)
         } catch (e: Exception) {
             val msg = "خطای ارتباط با سرور: ${e.localizedMessage ?: "نامشخص"}"
-            ServerHealthTracker.recordFailure(httpCode = null, errorMessage = msg)
+            if (trackHealth) ServerHealthTracker.recordFailure(httpCode = null, errorMessage = msg)
             PendingFetchResult.RetryableError(null, msg)
         }
     }
