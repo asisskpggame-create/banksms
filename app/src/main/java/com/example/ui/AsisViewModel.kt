@@ -200,7 +200,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     val current = settingsRepo.readSettings()
                     if (current.isConfigured && isOnlineState.value) {
-                        val pingOk = GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken)
+                        val pingOk = GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken, current.appKey)
                         if (pingOk && current.serviceEnabled) {
                             val hasRecoveryWork = current.autoSyncAfterErrors && logDao.getRecoveryCandidateCount() > 0
                             if (hasRecoveryWork) {
@@ -279,7 +279,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val current = settingsRepo.readSettings()
             if (current.isConfigured && isOnlineState.value) {
-                GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken)
+                GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken, current.appKey)
             }
         }
     }
@@ -313,7 +313,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
         if (showFeedbackSnackbar) {
             _snackbarMessage.value = "در حال بررسی اتصال و همگام‌سازی خطاها..."
         }
-        val ok = GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken)
+        val ok = GatewayApiClient.pingServer(current.endpointUrl, current.gatewayToken, current.appKey)
         if (!ok) {
             HapticFeedbackHelper.triggerFailedSync(appContext, forceBypassCooldown = showFeedbackSnackbar)
             if (showFeedbackSnackbar) {
@@ -691,7 +691,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
         _testConnectionState.value = TestConnectionUiState.Loading
 
         viewModelScope.launch {
-            when (val result = GatewayApiClient.testConnection(endpointUrl, token)) {
+            when (val result = GatewayApiClient.testConnection(endpointUrl, token, settingsRepo.readSettings().appKey)) {
                 is GatewayResult.Success -> {
                     HapticFeedbackHelper.triggerServerHandshake(appContext, forceBypassCooldown = true)
                     _testConnectionState.value = TestConnectionUiState.SuccessSmsIn(
@@ -739,7 +739,7 @@ class AsisViewModel(application: Application) : AndroidViewModel(application) {
         _testConnectionState.value = TestConnectionUiState.Loading
 
         viewModelScope.launch {
-            when (val res = GatewayApiClient.fetchPendingItems(endpointUrl, token)) {
+            when (val res = GatewayApiClient.fetchPendingItems(endpointUrl, token, appKey = settingsRepo.readSettings().appKey)) {
                 is PendingFetchResult.Success -> {
                     HapticFeedbackHelper.triggerServerHandshake(appContext, forceBypassCooldown = true)
                     settingsRepo.updateServerSyncMeta(

@@ -690,7 +690,8 @@ class ForwardWorker(
                     endpointUrl = settings.endpointUrl,
                     token = settings.gatewayToken,
                     smsText = entry.body,
-                    bankCode = entry.bank
+                    bankCode = entry.bank,
+                    appKey = settings.appKey
                 )
                 val nowMs = System.currentTimeMillis()
                 when (res) {
@@ -1397,7 +1398,7 @@ class ForwardWorker(
             val candidates = (retryItems + activeItems).distinctBy { it.id }
 
             if (candidates.isEmpty()) {
-                val pingOk = GatewayApiClient.pingServer(settings.endpointUrl, settings.gatewayToken)
+                val pingOk = GatewayApiClient.pingServer(settings.endpointUrl, settings.gatewayToken, settings.appKey)
                 val remaining = dao.getRecoveryCandidateCount()
                 if (pingOk) {
                     settingsRepo.recordTokenError(null)

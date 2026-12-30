@@ -22,6 +22,7 @@ fun ExtraApisCard() {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
+    var appKey by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -48,7 +49,7 @@ fun ExtraApisCard() {
                     TextButton(onClick = {
                         testResult = "در حال تست…"
                         scope.launch {
-                            val res = GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false)
+                            val res = GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false, appKey = api.appKey)
                             testResult = "${api.name}: " + if (res is PendingFetchResult.Success) "متصل، ${res.items.size} سفارش منتظر" else when (res) {
                                 is PendingFetchResult.Unauthorized401 -> res.message
                                 is PendingFetchResult.NotFound404FallbackToSmsIn -> "این سرور /sms-pending ندارد"
@@ -71,6 +72,7 @@ fun ExtraApisCard() {
                 OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("آدرس API") }, singleLine = true)
                 OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("توکن") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation())
+                AppKeyField(appKey, { appKey = it }, GatewayApiClient.validateAppKey(appKey, token))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(onClick = {
                     val n = name.replace("~", "").trim()
@@ -79,11 +81,11 @@ fun ExtraApisCard() {
                         (apis.map { it.url } + repo.readSettings().endpointUrl).any {
                             GatewayApiClient.extractBasePanelUrl(it).equals(GatewayApiClient.extractBasePanelUrl(url), ignoreCase = true)
                         } -> "این آدرس قبلاً ثبت شده است"
-                        else -> GatewayApiClient.validateInputConfig(url, token)
+                        else -> GatewayApiClient.validateInputConfig(url, token) ?: GatewayApiClient.validateAppKey(appKey, token)
                     }
                     if (error == null) {
-                        save(apis + ExtraApi(n, GatewayApiClient.cleanCredentialString(url), GatewayApiClient.cleanCredentialString(token)))
-                        name = ""; url = ""; token = ""; showForm = false
+                        save(apis + ExtraApi(n, GatewayApiClient.cleanCredentialString(url), GatewayApiClient.cleanCredentialString(token), appKey = appKey.trim()))
+                        name = ""; url = ""; token = ""; appKey = ""; showForm = false
                     }
                 }) { Text("افزودن") }
             }

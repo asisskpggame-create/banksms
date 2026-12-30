@@ -410,6 +410,19 @@ fun SettingsScreen(
                         .testTag("gateway_token_input")
                 )
 
+                val appKeyContext = androidx.compose.ui.platform.LocalContext.current
+                val appKeyRepo = remember { com.example.data.SettingsRepo.getInstance(appKeyContext) }
+                var appKeyInput by remember(settings.appKey) { mutableStateOf(settings.appKey) }
+                val appKeyError = GatewayApiClient.validateAppKey(appKeyInput, tokenInput)
+                com.example.ui.components.AppKeyField(appKeyInput, { appKeyInput = it }, appKeyError)
+                OutlinedButton(
+                    onClick = { appKeyRepo.setAppKey(appKeyInput) },
+                    enabled = appKeyError == null && appKeyInput.trim() != settings.appKey,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (appKeyInput.trim() == settings.appKey) "کلید برنامه ذخیره است" else "ذخیرهٔ کلید برنامه")
+                }
+
                 Button(
                     onClick = { onSaveSettings(endpointInput, tokenInput, localMaxTomanInput) },
                     modifier = Modifier
@@ -580,7 +593,8 @@ fun SettingsScreen(
             com.example.ui.components.GatewaysStatusCard(
                 mainUrl = settings.endpointUrl,
                 mainToken = settings.gatewayToken,
-                extraApisRaw = settings.extraApisRaw
+                extraApisRaw = settings.extraApisRaw,
+                mainAppKey = settings.appKey
             )
         }
 

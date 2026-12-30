@@ -199,7 +199,8 @@ fun HomeScreen(
             com.example.ui.components.GatewaysStatusCard(
                 mainUrl = settings.endpointUrl,
                 mainToken = settings.gatewayToken,
-                extraApisRaw = settings.extraApisRaw
+                extraApisRaw = settings.extraApisRaw,
+                mainAppKey = settings.appKey
             )
         }
 

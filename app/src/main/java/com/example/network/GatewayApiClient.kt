@@ -90,6 +90,7 @@ object GatewayApiClient {
 
     private val defaultOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .followSslRedirects(false) // never replay credentials over plain HTTP
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -179,6 +180,28 @@ object GatewayApiClient {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    /** Empty means "not set"; otherwise the same rule as the WooCommerce plugin. */
+    fun validateAppKey(appKey: String, token: String): String? {
+        val key = appKey.trim()
+        return when {
+            key.isEmpty() -> null
+            !Regex("[!-~]{32,256}").matches(key) -> "کلید برنامه باید ۳۲ تا ۲۵۶ کاراکتر انگلیسی بدون فاصله باشد."
+            key == cleanCredentialString(token) -> "کلید برنامه نباید با توکن درگاه یکی باشد."
+            else -> null
+        }
+    }
+
+    fun generateAppKey(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val random = java.security.SecureRandom()
+        return String(CharArray(48) { chars[random.nextInt(chars.length)] })
+    }
+
+    private fun Request.Builder.withAppKey(appKey: String): Request.Builder {
+        val key = appKey.trim()
+        return if (key.isEmpty()) this else header("X-App-Key", key)
+    }
+
     /**
      * `GET /<PANEL_PATH>/sms-pending` (token sent via `X-Token` header)
      * Returns waiting orders/top-ups and `server_now_ms` to compute clock offset.
@@ -186,7 +209,8 @@ object GatewayApiClient {
     suspend fun fetchPendingItems(
         endpointUrl: String,
         token: String,
-        trackHealth: Boolean = true
+        trackHealth: Boolean = true,
+        appKey: String = ""
     ): PendingFetchResult = withContext(Dispatchers.IO) {
         val validationError = validateInputConfig(endpointUrl, token)
         if (validationError != null) {
@@ -202,6 +226,7 @@ object GatewayApiClient {
             .url(httpUrl)
             .header("Accept", "application/json")
             .header("X-Token", cleanToken)
+            .withAppKey(appKey)
             .get()
             .build()
 
@@ -317,7 +342,8 @@ object GatewayApiClient {
         rawSms: String,
         smsReceivedMs: Long,
         tsMs: Long,
-        manual: Boolean = false
+        manual: Boolean = false,
+        appKey: String = ""
     ): ApproveResult = withContext(Dispatchers.IO) {
         val cleanToken = cleanCredentialString(token)
         val finalUrl = buildApproveUrl(endpointUrl)
@@ -350,6 +376,7 @@ object GatewayApiClient {
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .header("X-Token", cleanToken)
+                .withAppKey(appKey)
                 .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (e: IllegalArgumentException) {
@@ -425,7 +452,8 @@ object GatewayApiClient {
         endpointUrl: String,
         token: String,
         smsText: String,
-        bankCode: String
+        bankCode: String,
+        appKey: String = ""
     ): GatewayResult = withContext(Dispatchers.IO) {
         val validationError = validateInputConfig(endpointUrl, token)
         if (validationError != null) {
@@ -459,6 +487,7 @@ object GatewayApiClient {
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .header("X-Token", cleanToken)
+                .withAppKey(appKey)
                 .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (e: IllegalArgumentException) {
@@ -530,13 +559,15 @@ object GatewayApiClient {
 
     suspend fun testConnection(
         endpointUrl: String,
-        token: String
+        token: String,
+        appKey: String = ""
     ): GatewayResult {
         return sendSms(
             endpointUrl = endpointUrl,
             token = token,
             smsText = SmsParser.TEST_MARK,
-            bankCode = ""
+            bankCode = "",
+            appKey = appKey
         )
     }
 
@@ -545,17 +576,17 @@ object GatewayApiClient {
      * Probes `GET /sms-pending`, updates `ServerHealthTracker`, and falls back to `/sms-in` test
      * if the server returns 404/405.
      */
-    suspend fun pingServer(endpointUrl: String, token: String): Boolean {
+    suspend fun pingServer(endpointUrl: String, token: String, appKey: String = ""): Boolean {
         val validationError = validateInputConfig(endpointUrl, token)
         if (validationError != null) {
             ServerHealthTracker.recordFailure(httpCode = null, errorMessage = validationError)
             return false
         }
         ServerHealthTracker.setChecking(true)
-        return when (val pendingRes = fetchPendingItems(endpointUrl, token)) {
+        return when (val pendingRes = fetchPendingItems(endpointUrl, token, appKey = appKey)) {
             is PendingFetchResult.Success -> true
             is PendingFetchResult.NotFound404FallbackToSmsIn -> {
-                testConnection(endpointUrl, token) is GatewayResult.Success
+                testConnection(endpointUrl, token, appKey) is GatewayResult.Success
             }
             else -> false
         }

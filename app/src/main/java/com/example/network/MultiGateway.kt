@@ -8,15 +8,17 @@ import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ExtraApi(val name: String, val url: String, val token: String, val enabled: Boolean = true) {
+data class ExtraApi(val name: String, val url: String, val token: String, val enabled: Boolean = true, val appKey: String = "") {
+    override fun toString(): String = "ExtraApi(name=$name, url=$url, enabled=$enabled)"
+
     companion object {
         fun parse(raw: String): List<ExtraApi> = runCatching {
             val arr = JSONArray(raw)
-            List(arr.length()) { arr.getJSONObject(it).run { ExtraApi(getString("name"), getString("url"), getString("token"), optBoolean("enabled", true)) } }
+            List(arr.length()) { arr.getJSONObject(it).run { ExtraApi(getString("name"), getString("url"), getString("token"), optBoolean("enabled", true), optString("appKey", "")) } }
         }.getOrDefault(emptyList())
 
         fun serialize(list: List<ExtraApi>): String = JSONArray(
-            list.map { JSONObject().put("name", it.name).put("url", it.url).put("token", it.token).put("enabled", it.enabled) }
+            list.map { JSONObject().put("name", it.name).put("url", it.url).put("token", it.token).put("enabled", it.enabled).put("appKey", it.appKey) }
         ).toString()
     }
 }
@@ -34,7 +36,7 @@ object MultiGateway {
 
     // All-or-nothing: a partial list would delete orders and hide same-amount ambiguity.
     suspend fun fetchPendingItems(settings: GatewaySettings, repo: SettingsRepo): PendingFetchResult {
-        val main = GatewayApiClient.fetchPendingItems(settings.endpointUrl, settings.gatewayToken)
+        val main = GatewayApiClient.fetchPendingItems(settings.endpointUrl, settings.gatewayToken, appKey = settings.appKey)
         // The same panel listed twice would duplicate every order and make each deposit ambiguous.
         val mainBase = GatewayApiClient.extractBasePanelUrl(settings.endpointUrl).lowercase()
         val extras = ExtraApi.parse(settings.extraApisRaw).filter { it.enabled }
@@ -51,7 +53,7 @@ object MultiGateway {
         val items = main.items.toMutableList()
         val results = coroutineScope {
             extras.map { api ->
-                async { api to GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false) }
+                async { api to GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false, appKey = api.appKey) }
             }.awaitAll()
         }
         for ((api, res) in results) {
@@ -91,7 +93,8 @@ object MultiGateway {
             kind = kind,
             publicId = if (name == null) publicId else publicId.substringAfter('~'),
             fingerprint = fingerprint, amountMinor = amountMinor, bank = bank, rawSms = rawSms,
-            smsReceivedMs = smsReceivedMs + shift, tsMs = tsMs + shift, manual = manual
+            smsReceivedMs = smsReceivedMs + shift, tsMs = tsMs + shift, manual = manual,
+            appKey = if (api != null) api.appKey else settings.appKey
         )
         // Never fall back to the main server's /sms-in for another server's order.
         // An extra server's bad token must not be reported as the main token failing.

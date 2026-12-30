@@ -255,4 +255,14 @@ class ExampleUnitTest {
         assertEquals("1 از 2 درگاه متصل است", com.example.network.GatewayProbe.summary(listOf(up, down)))
         assertEquals("a.example:8443", com.example.network.GatewayProbe.hostOf("https://a.example:8443/p/sms-in"))
     }
+
+    @Test
+    fun appKey_followsPluginRules() {
+        val token = "a".repeat(32)
+        org.junit.Assert.assertNull(com.example.network.GatewayApiClient.validateAppKey("", token))
+        org.junit.Assert.assertNull(com.example.network.GatewayApiClient.validateAppKey("b".repeat(32), token))
+        org.junit.Assert.assertNotNull(com.example.network.GatewayApiClient.validateAppKey("b".repeat(31), token))
+        org.junit.Assert.assertNotNull(com.example.network.GatewayApiClient.validateAppKey(token, token))
+        org.junit.Assert.assertEquals(48, com.example.network.GatewayApiClient.generateAppKey().length)
+    }
 }

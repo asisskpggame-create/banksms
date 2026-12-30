@@ -19,8 +19,8 @@ object GatewayProbe {
         GatewayApiClient.extractBasePanelUrl(url).substringAfter("://").substringBefore('/')
 
     /** Main first, then enabled extras; a duplicate URL is skipped, same as MultiGateway does. */
-    fun targets(mainUrl: String, mainToken: String, extraApisRaw: String): List<ExtraApi> =
-        (listOf(ExtraApi(MAIN_NAME, mainUrl, mainToken)) + ExtraApi.parse(extraApisRaw).filter { it.enabled })
+    fun targets(mainUrl: String, mainToken: String, extraApisRaw: String, mainAppKey: String = ""): List<ExtraApi> =
+        (listOf(ExtraApi(MAIN_NAME, mainUrl, mainToken, appKey = mainAppKey)) + ExtraApi.parse(extraApisRaw).filter { it.enabled })
             .distinctBy { GatewayApiClient.extractBasePanelUrl(it.url).lowercase() }
 
     fun summary(results: List<GatewayStatus>): String {
@@ -28,16 +28,16 @@ object GatewayProbe {
         return if (ok == results.size) "هر $ok درگاه متصل است" else "$ok از ${results.size} درگاه متصل است"
     }
 
-    suspend fun testAll(mainUrl: String, mainToken: String, extraApisRaw: String): List<GatewayStatus> =
+    suspend fun testAll(mainUrl: String, mainToken: String, extraApisRaw: String, mainAppKey: String = ""): List<GatewayStatus> =
         coroutineScope {
-            targets(mainUrl, mainToken, extraApisRaw).map { api ->
+            targets(mainUrl, mainToken, extraApisRaw, mainAppKey).map { api ->
                 async { test(api) }
             }.awaitAll()
         }
 
     private suspend fun test(api: ExtraApi): GatewayStatus {
         val start = System.currentTimeMillis()
-        val res = GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false)
+        val res = GatewayApiClient.fetchPendingItems(api.url, api.token, trackHealth = false, appKey = api.appKey)
         val ms = System.currentTimeMillis() - start
         val (ok, detail) = when (res) {
             is PendingFetchResult.Success -> true to "$ms ms • ${res.items.size} سفارش منتظر"

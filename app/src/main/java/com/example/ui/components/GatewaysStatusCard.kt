@@ -16,21 +16,21 @@ import com.example.network.GatewayStatus
 import kotlinx.coroutines.launch
 
 @Composable
-fun GatewaysStatusCard(mainUrl: String, mainToken: String, extraApisRaw: String) {
-    var results by remember(mainUrl, mainToken, extraApisRaw) { mutableStateOf<List<GatewayStatus>>(emptyList()) }
+fun GatewaysStatusCard(mainUrl: String, mainToken: String, extraApisRaw: String, mainAppKey: String = "") {
+    var results by remember(mainUrl, mainToken, extraApisRaw, mainAppKey) { mutableStateOf<List<GatewayStatus>>(emptyList()) }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun run() {
         testing = true
         try {
-            results = GatewayProbe.testAll(mainUrl, mainToken, extraApisRaw)
+            results = GatewayProbe.testAll(mainUrl, mainToken, extraApisRaw, mainAppKey)
         } finally {
             testing = false
         }
     }
 
-    LaunchedEffect(mainUrl, mainToken, extraApisRaw) { run() }
+    LaunchedEffect(mainUrl, mainToken, extraApisRaw, mainAppKey) { run() }
 
     Card(Modifier.fillMaxWidth().testTag("gateways_status_card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
